@@ -284,30 +284,6 @@ do
         for _, obj in ipairs(gui:GetDescendants()) do watch(obj) end
         paintAll() -- segunda passada: agora todos os fundos ja estao pintados
     end
-
-    -- selo branco que substitui as imagens roxas (logo) no preto e branco
-    function Theme.badge(image, glyph, size)
-        local badge = Instance.new("TextLabel")
-        badge.Name = "MonoBadge"
-        badge.Size = UDim2.fromScale(size, size)
-        badge.AnchorPoint = Vector2.new(0.5, 0.5)
-        badge.Position = UDim2.fromScale(0.5, 0.5)
-        badge.BackgroundColor3 = Color3.new(1, 1, 1)
-        badge.BorderSizePixel = 0
-        badge.Text = glyph
-        badge.TextColor3 = Color3.new(0, 0, 0)
-        badge.Font = Enum.Font.GothamBlack
-        badge.TextScaled = true
-        badge.ZIndex = image.ZIndex + 2
-        badge.Parent = image
-        local corner = Instance.new("UICorner")
-        corner.CornerRadius = UDim.new(0.24, 0)
-        corner.Parent = badge
-        Theme.hook(function()
-            badge.Visible = Theme.mono
-            image.ImageTransparency = Theme.mono and 1 or 0
-        end)
-    end
 end
 
 --========================================================
@@ -797,6 +773,7 @@ local HOME_ASSETS = {
     Holly = "rbxassetid://76245087559087",      -- enfeite verde da barra
     Background = "rbxassetid://72546029198046", -- original
     Logo = "rbxassetid://88368310634967",       -- original
+    MonoLogo = "rbxassetid://108497910999086",  -- preto e branco
     NatalBackground = "rbxassetid://133544864612759",
     NatalLogo = "rbxassetid://138927772860571",
     Card = "rbxassetid://127720046233330",
@@ -1060,15 +1037,16 @@ homeLogo.BackgroundTransparency = 1
 homeLogo.ScaleType = Enum.ScaleType.Fit
 homeLogo.ZIndex = 44
 homeLogo.Parent = logoBox
-Theme.badge(homeLogo, "V", 0.8)
-Theme.badge(crownButton, "V", 0.72)
+homeLogo:SetAttribute("VXKeepColor", true)     -- a imagem ja vem na cor certa
+crownButton:SetAttribute("VXKeepColor", true)
 do
     local corner = Instance.new("UICorner")
     corner.CornerRadius = UDim.new(0, 12)
     corner.Parent = BarUI.bg
 end
 Theme.hook(function(natal)
-    local id = natal and HOME_ASSETS.NatalLogo or HOME_ASSETS.Logo
+    local id = Theme.mono and HOME_ASSETS.MonoLogo or (natal and HOME_ASSETS.NatalLogo or HOME_ASSETS.Logo)
+    crownFallback.TextColor3 = Theme.mono and Color3.new(1, 1, 1) or COLORS.PurpleLight
     applyIcon(homeLogo, id)
     applyIcon(crownButton, id)
     crownFallback.Visible = false
@@ -1454,9 +1432,9 @@ do
     crown.ZIndex = 45
     crown.Parent = banner
     Theme.hook(function(natal)
-        applyIcon(crown, natal and HOME_ASSETS.NatalLogo or HOME_ASSETS.Logo)
+        applyIcon(crown, Theme.mono and HOME_ASSETS.MonoLogo or (natal and HOME_ASSETS.NatalLogo or HOME_ASSETS.Logo))
     end)
-    Theme.badge(crown, "V", 0.6)
+    crown:SetAttribute("VXKeepColor", true)
 end
 
 -- Rotulos
