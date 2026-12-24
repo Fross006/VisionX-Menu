@@ -774,6 +774,7 @@ local HOME_ASSETS = {
     Background = "rbxassetid://72546029198046", -- original
     Logo = "rbxassetid://88368310634967",       -- original
     MonoLogo = "rbxassetid://108497910999086",  -- preto e branco
+    MonoBar = "rbxassetid://122304775431314",   -- fundo da barra preto e branco
     NatalBackground = "rbxassetid://133544864612759",
     NatalLogo = "rbxassetid://138927772860571",
     Card = "rbxassetid://127720046233330",
@@ -940,9 +941,7 @@ do
     applyIcon(holly, HOME_ASSETS.Holly)
     Theme.hook(function(natal)
         holly.Visible = natal
-        applyIcon(BarUI.bg, natal and HOME_ASSETS.NatalBar or BAR_IMAGE)
-        BarUI.bg.ImageTransparency = Theme.mono and 1 or 0
-        BarUI.bg.BackgroundTransparency = Theme.mono and 0 or 1
+        applyIcon(BarUI.bg, Theme.mono and HOME_ASSETS.MonoBar or (natal and HOME_ASSETS.NatalBar or BAR_IMAGE))
     end)
 end
 
@@ -1039,11 +1038,6 @@ homeLogo.ZIndex = 44
 homeLogo.Parent = logoBox
 homeLogo:SetAttribute("VXKeepColor", true)     -- a imagem ja vem na cor certa
 crownButton:SetAttribute("VXKeepColor", true)
-do
-    local corner = Instance.new("UICorner")
-    corner.CornerRadius = UDim.new(0, 12)
-    corner.Parent = BarUI.bg
-end
 Theme.hook(function(natal)
     local id = Theme.mono and HOME_ASSETS.MonoLogo or (natal and HOME_ASSETS.NatalLogo or HOME_ASSETS.Logo)
     crownFallback.TextColor3 = Theme.mono and Color3.new(1, 1, 1) or COLORS.PurpleLight
