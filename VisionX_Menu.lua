@@ -78,13 +78,15 @@ local function applyNeon(f, cr, th)
 end
 
 --========================================================
--- TEMAS (Original roxo / Natal)
+-- TEMAS (Preto e Branco padrao / Natal / Roxo)
 --========================================================
-local Theme = { natal = true, file = "VisionX_Theme.txt", hooks = {} }
+local Theme = { natal = false, mono = true, file = "VisionX_Theme2.txt", hooks = {} }
 do
     pcall(function()
         if readfile and isfile and isfile(Theme.file) then
-            Theme.natal = readfile(Theme.file) ~= "original"
+            local v = readfile(Theme.file)
+            Theme.natal = v == "natal"
+            Theme.mono = v ~= "natal" and v ~= "original"
         end
     end)
 
@@ -99,41 +101,135 @@ do
         UIStroke = { "Color" },
         UIGradient = { "Color" },
     }
-    local saved = setmetatable({}, { __mode = "k" }) -- obj -> prop -> { antes, depois }
+    local saved = {}                                     -- obj -> prop -> { antes, depois }
+    local lastBright = setmetatable({}, { __mode = "k" }) -- fundo claro ou escuro da ultima vez
+
+    local function isPurple(c)
+        local h, sat = c:ToHSV()
+        return sat >= 0.03 and h >= 0.65 and h <= 0.93
+    end
 
     local function toRed(c)
-        local h, sat, v = c:ToHSV()
-        if sat < 0.03 or h < 0.65 or h > 0.93 then return c end
+        if not isPurple(c) then return c end
+        local _, sat, v = c:ToHSV()
         return Color3.fromHSV(0.985, math.min(1, sat * 1.08), v)
     end
 
-    local function convert(value)
-        if typeof(value) == "Color3" then
-            local new = toRed(value)
-            return new, new ~= value
+    -- preto e branco ------------------------------------------------
+    local GOLD = { Color3.fromRGB(255, 217, 138), Color3.fromRGB(255, 226, 170), Color3.fromRGB(255, 214, 130) }
+    local function isGold(c)
+        for _, g in ipairs(GOLD) do
+            if math.abs(c.R - g.R) + math.abs(c.G - g.G) + math.abs(c.B - g.B) < 0.02 then return true end
         end
-        local points, changed = {}, false
+        return false
+    end
+    local function gray(v) return Color3.fromHSV(0, 0, v) end
+    local function darkGray(v) return gray(math.max(0.035, math.min(0.24, (v - 0.1) * 0.44))) end
+
+    -- kind: "bg", "fg" (texto/imagem), "stroke", "grad". onBright = esta em cima de fundo claro
+    local function toMono(c, kind, onBright)
+        local _, sat, v = c:ToHSV()
+        local tinted = isPurple(c) or isGold(c)
+        local whitish = sat < 0.2 and v > 0.75
+        if onBright and (kind == "fg" or (kind == "bg" and whitish)) then
+            if v > 0.75 then return gray(0) end
+            if tinted then return gray(0.25) end
+            return c
+        end
+        if not tinted then return c end
+        local accent = isGold(c) or (sat > 0.35 and v > 0.6)
+        if kind == "fg" then
+            if accent or v > 0.95 then return gray(1) end
+            return gray(v * 0.72)
+        elseif kind == "stroke" then
+            if accent then return gray(v > 0.95 and 0.6 or 0.3) end
+            return gray(v * 0.4)
+        end
+        if accent or whitish then return gray(1) end
+        return darkGray(v)
+    end
+
+    local function isBright(obj)
+        while obj and obj:IsA("GuiObject") do
+            if obj.BackgroundTransparency < 0.5 then
+                local c = obj.BackgroundColor3
+                local lum = 0.3 * c.R + 0.59 * c.G + 0.11 * c.B
+                local g = obj:FindFirstChildOfClass("UIGradient")
+                if not (g and g.Transparency.Keypoints[1].Value > 0.5) then
+                    if g then
+                        local k = g.Color.Keypoints[1].Value
+                        lum = lum * (0.3 * k.R + 0.59 * k.G + 0.11 * k.B)
+                    end
+                    return lum > 0.7
+                end
+            end
+            obj = obj.Parent
+        end
+        return false
+    end
+
+    local function convert(obj, prop, value)
+        local kind, onBright = "fg", false
+        if prop == "BackgroundColor3" then kind = "bg"
+        elseif prop == "Color" then kind = obj:IsA("UIGradient") and "grad" or "stroke" end
+        if Theme.mono then
+            if kind == "bg" then onBright = isBright(obj.Parent)
+            elseif kind == "fg" then onBright = isBright(obj) end
+        end
+        local function one(c)
+            if Theme.mono then return toMono(c, kind, onBright) end
+            return toRed(c)
+        end
+        if typeof(value) == "Color3" then return one(value) end
+        local points = {}
         for i, k in ipairs(value.Keypoints) do
-            local new = toRed(k.Value)
-            changed = changed or new ~= k.Value
-            points[i] = ColorSequenceKeypoint.new(k.Time, new)
+            points[i] = ColorSequenceKeypoint.new(k.Time, one(k.Value))
         end
-        return ColorSequence.new(points), changed
+        return ColorSequence.new(points)
     end
 
     local function paintProp(obj, prop)
-        if not Theme.natal then return end
+        if not (Theme.natal or Theme.mono) then return end
+        -- cores que o usuario escolhe (paleta, foto) nao mudam com o tema
+        local node = obj
+        while node and node ~= Theme.gui do
+            if node:GetAttribute("VXKeepColor") then return end
+            node = node.Parent
+        end
         local value = obj[prop]
         local rec = saved[obj] and saved[obj][prop]
-        if rec and rec[2] == value then return end -- fomos nos que colocamos
-        local new, changed = convert(value)
-        if changed then
-            saved[obj] = saved[obj] or {}
-            saved[obj][prop] = { value, new }
-            obj[prop] = new
-        elseif rec then
-            saved[obj][prop] = nil
+        -- se o valor atual e o nosso, a conta parte sempre da cor original
+        local original = value
+        if rec and rec[2] == value then original = rec[1] end
+        local new = convert(obj, prop, original)
+        if new == original then
+            if rec then saved[obj][prop] = nil end
+        else
+            if not saved[obj] then
+                saved[obj] = {}
+                obj.Destroying:Connect(function() saved[obj] = nil end)
+            end
+            saved[obj][prop] = { original, new }
         end
+        if new ~= value then obj[prop] = new end
+    end
+
+    local function paint(obj)
+        for class, props in pairs(PROPS) do
+            if obj:IsA(class) then
+                for _, prop in ipairs(props) do paintProp(obj, prop) end
+            end
+        end
+    end
+
+    -- o fundo mudou de claro para escuro (ou o contrario): repinta o que esta em cima
+    local function refresh(obj)
+        if not Theme.mono then return end
+        local bright = isBright(obj)
+        if lastBright[obj] == bright then return end
+        lastBright[obj] = bright
+        paint(obj)
+        for _, d in ipairs(obj:GetDescendants()) do paint(d) end
     end
 
     local function watch(obj)
@@ -141,10 +237,14 @@ do
             if obj:IsA(class) then
                 for _, prop in ipairs(props) do
                     obj:GetPropertyChangedSignal(prop):Connect(function() paintProp(obj, prop) end)
-                    paintProp(obj, prop)
                 end
             end
         end
+        if obj:IsA("GuiObject") then
+            obj:GetPropertyChangedSignal("BackgroundColor3"):Connect(function() refresh(obj) end)
+            obj:GetPropertyChangedSignal("BackgroundTransparency"):Connect(function() refresh(obj) end)
+        end
+        paint(obj)
     end
 
     -- executa fn(natal) agora e a cada troca de tema
@@ -153,25 +253,28 @@ do
         fn(Theme.natal)
     end
 
-    function Theme.set(natal)
-        Theme.natal = natal
-        if natal then
-            for _, obj in ipairs(Theme.gui:GetDescendants()) do
-                for class, props in pairs(PROPS) do
-                    if obj:IsA(class) then
-                        for _, prop in ipairs(props) do paintProp(obj, prop) end
-                    end
-                end
+    local function paintAll()
+        for _, obj in ipairs(Theme.gui:GetDescendants()) do paint(obj) end
+    end
+
+    -- value: true = Natal, false = Roxo, "pb" = Preto e Branco
+    function Theme.set(value)
+        local old = saved
+        saved = {}
+        Theme.natal, Theme.mono = false, false
+        for obj, props in pairs(old) do
+            for prop, rec in pairs(props) do
+                if obj[prop] == rec[2] then obj[prop] = rec[1] end
             end
-        else
-            for obj, props in pairs(saved) do
-                for prop, rec in pairs(props) do obj[prop] = rec[1] end
-            end
-            table.clear(saved)
         end
-        for _, fn in ipairs(Theme.hooks) do fn(natal) end
+        Theme.natal, Theme.mono = value == true, value == "pb"
+        table.clear(lastBright)
+        for _, fn in ipairs(Theme.hooks) do fn(Theme.natal) end
+        paintAll()
         pcall(function()
-            if writefile then writefile(Theme.file, natal and "natal" or "original") end
+            if writefile then
+                writefile(Theme.file, Theme.mono and "pb" or (Theme.natal and "natal" or "original"))
+            end
         end)
     end
 
@@ -179,6 +282,31 @@ do
         Theme.gui = gui
         gui.DescendantAdded:Connect(watch)
         for _, obj in ipairs(gui:GetDescendants()) do watch(obj) end
+        paintAll() -- segunda passada: agora todos os fundos ja estao pintados
+    end
+
+    -- selo branco que substitui as imagens roxas (logo) no preto e branco
+    function Theme.badge(image, glyph, size)
+        local badge = Instance.new("TextLabel")
+        badge.Name = "MonoBadge"
+        badge.Size = UDim2.fromScale(size, size)
+        badge.AnchorPoint = Vector2.new(0.5, 0.5)
+        badge.Position = UDim2.fromScale(0.5, 0.5)
+        badge.BackgroundColor3 = Color3.new(1, 1, 1)
+        badge.BorderSizePixel = 0
+        badge.Text = glyph
+        badge.TextColor3 = Color3.new(0, 0, 0)
+        badge.Font = Enum.Font.GothamBlack
+        badge.TextScaled = true
+        badge.ZIndex = image.ZIndex + 2
+        badge.Parent = image
+        local corner = Instance.new("UICorner")
+        corner.CornerRadius = UDim.new(0.24, 0)
+        corner.Parent = badge
+        Theme.hook(function()
+            badge.Visible = Theme.mono
+            image.ImageTransparency = Theme.mono and 1 or 0
+        end)
     end
 end
 
@@ -252,7 +380,8 @@ do
     title.ZIndex = 6
     title.Parent = BarUI.holder
     Theme.hook(function(natal)
-        title.Text = 'V I S I O N <font color="' .. (natal and "#ff5564" or "#b57bff") .. '">X</font>'
+        local color = Theme.mono and "#ffffff" or (natal and "#ff5564" or "#b57bff")
+        title.Text = 'V I S I O N <font color="' .. color .. '">X</font>'
     end)
 
     local line = Instance.new("Frame")
@@ -835,6 +964,8 @@ do
     Theme.hook(function(natal)
         holly.Visible = natal
         applyIcon(BarUI.bg, natal and HOME_ASSETS.NatalBar or BAR_IMAGE)
+        BarUI.bg.ImageTransparency = Theme.mono and 1 or 0
+        BarUI.bg.BackgroundTransparency = Theme.mono and 0 or 1
     end)
 end
 
@@ -929,6 +1060,13 @@ homeLogo.BackgroundTransparency = 1
 homeLogo.ScaleType = Enum.ScaleType.Fit
 homeLogo.ZIndex = 44
 homeLogo.Parent = logoBox
+Theme.badge(homeLogo, "V", 0.8)
+Theme.badge(crownButton, "V", 0.72)
+do
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 12)
+    corner.Parent = BarUI.bg
+end
 Theme.hook(function(natal)
     local id = natal and HOME_ASSETS.NatalLogo or HOME_ASSETS.Logo
     applyIcon(homeLogo, id)
@@ -1025,6 +1163,7 @@ userAvatar.AnchorPoint = Vector2.new(0, 0.5)
 userAvatar.BackgroundColor3 = HOME_COLORS.PurpleDark
 userAvatar.ZIndex = 44
 userAvatar.Parent = userCard
+userAvatar:SetAttribute("VXKeepColor", true)
 homeCorner(userAvatar, 17)
 homeStroke(userAvatar, HOME_COLORS.PurpleBright, 1.5, 0)
 
@@ -1234,6 +1373,7 @@ Theme.hook(function(natal)
     bannerStroke.Enabled = not natal
     homeBackground.BackgroundTransparency = natal and 1 or 0
     homeBackground.ScaleType = natal and Enum.ScaleType.Stretch or Enum.ScaleType.Crop
+    homeBackground.ImageTransparency = Theme.mono and 1 or 0
     applyIcon(homeBackground, natal and HOME_ASSETS.NatalBackground or HOME_ASSETS.Background)
 end)
 homeCorner(homeBackground, 15)
@@ -1316,6 +1456,7 @@ do
     Theme.hook(function(natal)
         applyIcon(crown, natal and HOME_ASSETS.NatalLogo or HOME_ASSETS.Logo)
     end)
+    Theme.badge(crown, "V", 0.6)
 end
 
 -- Rotulos
@@ -2182,7 +2323,7 @@ local function setActiveTab(name)
         homeTween(refs.button, 0.14, {
             BackgroundTransparency = (active and not Theme.natal) and 0 or 1,
         })
-        refs.indicator.Visible = active and not Theme.natal
+        refs.indicator.Visible = active and not Theme.natal and not Theme.mono
         refs.selected.Visible = active and Theme.natal
         if active then Theme.tab = name end
         refs.icon.ImageColor3 = active and HOME_COLORS.White or HOME_MUTED
@@ -2207,7 +2348,7 @@ for order, def in ipairs(TAB_DEFS) do
     activeFade.Transparency = NumberSequence.new(0, 0.85)
     activeFade.Parent = button
     Theme.hook(function(natal)
-        activeFade.Transparency = NumberSequence.new(0, natal and 0.45 or 0.85)
+        activeFade.Transparency = NumberSequence.new(Theme.mono and 0 or (natal and 0.45 or 0.85))
     end)
 
     local indicator = Instance.new("Frame")
@@ -2325,6 +2466,20 @@ resizeCurve.Parent = resizeHandle
 -- curva de redimensionar por tema
 Theme.hook(function(natal)
     resizeCurve.Image = "rbxthumb://type=Asset&id=" .. (natal and "82051702511272" or "133654688245544") .. "&w=420&h=420"
+    resizeCurve.ImageTransparency = Theme.mono and 1 or 0
+    local grip = resizeCurve:FindFirstChild("MonoGrip")
+    if not grip then
+        grip = Instance.new("TextLabel")
+        grip.Name = "MonoGrip"
+        grip.Size = UDim2.fromScale(1, 1)
+        grip.BackgroundTransparency = 1
+        grip.Text = "◢"
+        grip.TextSize = 14
+        grip.TextColor3 = Color3.fromRGB(150, 150, 150)
+        grip.ZIndex = resizeCurve.ZIndex + 1
+        grip.Parent = resizeCurve
+    end
+    grip.Visible = Theme.mono
 end)
 
 local homeMenuOpen = false
