@@ -1432,15 +1432,20 @@ do
         local s = st
         if not s then return end
         local o = s.orig[d]
+        -- anota o objeto ANTES de mexer: se uma mudanca der erro, as anteriores ainda voltam
+        local function rec()
+            if not o then o = {} s.orig[d] = o end
+            return o
+        end
         if d:IsA("BasePart") then
             if eff("shadows") then
                 if d.CastShadow then
-                    o = o or {}
+                    o = rec()
                     if o.S == nil then o.S = true end
                     d.CastShadow = false
                 end
                 if d.Reflectance ~= 0 and not inChar(d, s) then
-                    o = o or {}
+                    o = rec()
                     if o.R == nil then o.R = d.Reflectance end
                     d.Reflectance = 0
                 end
@@ -1449,21 +1454,21 @@ do
                 local mat = d.Material
                 if mat ~= Enum.Material.SmoothPlastic and mat ~= Enum.Material.Neon
                     and mat ~= Enum.Material.ForceField and not inChar(d, s) then
-                    o = o or {}
+                    o = rec()
                     if o.M == nil then o.M = mat end
                     d.Material = Enum.Material.SmoothPlastic
                 end
             end
             if d:IsA("MeshPart") then
                 if eff("tex") and d.TextureID ~= "" and not inChar(d, s) then
-                    o = o or {}
+                    o = rec()
                     if o.T == nil then o.T = d.TextureID end
                     d.TextureID = ""
                 end
             end
         elseif d:IsA("Decal") or d:IsA("Texture") then
             if eff("tex") and d.Transparency < 1 and not inChar(d, s) then
-                o = o or {}
+                o = rec()
                 if o.Tr == nil then o.Tr = d.Transparency end
                 d.Transparency = 1
             end
@@ -1472,6 +1477,8 @@ do
                 local keep = o and o.SA
                 if not keep then
                     keep = {}
+                    o = rec()
+                    o.SA = keep
                     for _, p in ipairs({ "NormalMap", "MetalnessMap", "RoughnessMap" }) do
                         local okp, v = pcall(function() return d[p] end)
                         if okp and v ~= "" then keep[p] = v pcall(function() d[p] = "" end) end
@@ -1480,29 +1487,26 @@ do
                         local okp, v = pcall(function() return d.ColorMap end)
                         if okp and v ~= "" then keep.ColorMap = v pcall(function() d.ColorMap = "" end) end
                     end
-                    o = o or {}
-                    o.SA = keep
                 end
             end
         elseif d:IsA("ParticleEmitter") or d:IsA("Trail") or d:IsA("Smoke") or d:IsA("Fire")
             or d:IsA("Sparkles") or d:IsA("Beam") then
             if eff("parts") and d.Enabled and not inChar(d, s) then
-                o = o or {}
+                o = rec()
                 o.E = true
                 d.Enabled = false
             end
         elseif d:IsA("Light") then
             if eff("lights") and d.Enabled then
-                o = o or {}
+                o = rec()
                 o.L = true
                 d.Enabled = false
             elseif eff("shadows") and d.Shadows then
-                o = o or {}
+                o = rec()
                 o.Sh = true
                 d.Shadows = false
             end
         end
-        if o then s.orig[d] = o end
     end
 
     local function step(forceAll)
@@ -1621,14 +1625,36 @@ do
         end
     end
 
-    -- se o jogo mexer no ambiente enquanto ligado, aplica de novo (sem trocar o "original")
+    -- se o jogo mudar um valor enquanto ligado, o valor novo dele passa a ser o "original"
+    -- (menos Enabled: efeitos temporarios do jogo nao podem ficar presos ligados)
+    local function keepGameValue(r)
+        local obj, prop, val = r[1], r[2], r[4]
+        local ok, cur = pcall(function() return obj[prop] end)
+        if not ok or same(cur, val) then return false end
+        if prop ~= "Enabled" then r[3] = cur end
+        return true
+    end
+
     local function guard(s)
         for _, r in ipairs(s.env) do
-            local obj, prop, _, val = r[1], r[2], r[3], r[4]
-            if obj.Parent then
-                local ok, cur = pcall(function() return obj[prop] end)
-                if ok and not same(cur, val) then pcall(function() obj[prop] = val end) end
+            if r[1].Parent and keepGameValue(r) then
+                pcall(function() r[1][r[2]] = r[4] end)
             end
+        end
+    end
+
+    -- devolve um objeto do mapa; so mexe no que ainda esta com o valor do FPS Boost
+    local function undo(d, o)
+        local function try(f) pcall(f) end
+        if o.M then try(function() if d.Material == Enum.Material.SmoothPlastic then d.Material = o.M end end) end
+        if o.R then try(function() if d.Reflectance == 0 then d.Reflectance = o.R end end) end
+        if o.S then try(function() d.CastShadow = true end) end
+        if o.T then try(function() if d.TextureID == "" then d.TextureID = o.T end end) end
+        if o.Tr then try(function() if d.Transparency == 1 then d.Transparency = o.Tr end end) end
+        if o.E or o.L then try(function() d.Enabled = true end) end
+        if o.Sh then try(function() d.Shadows = true end) end
+        if o.SA then
+            for p, v in pairs(o.SA) do try(function() d[p] = v end) end
         end
     end
 
@@ -1641,7 +1667,7 @@ do
 
     local function start()
         local s = {
-            orig = setmetatable({}, { __mode = "k" }), q = { workspace }, nq = {}, env = {}, sky = {},
+            orig = {}, q = { workspace }, nq = {}, env = {}, sky = {},
             done = 0, scanned = false, pf = workspace:FindFirstChild("Players"), cam = workspace.CurrentCamera,
         }
         st = s
@@ -1670,11 +1696,17 @@ do
         for _, k in ipairs({ "add", "hb", "lightConn" }) do
             if s[k] then s[k]:Disconnect() end
         end
+        -- antes de devolver, confere se o jogo (ou outra opcao) mudou algo desde a ultima checagem
+        for _, r in ipairs(s.env) do keepGameValue(r) end
         for i = #s.env, 1, -1 do
             local r = s.env[i]
             pcall(function() r[1][r[2]] = r[3] end)
         end
-        for _, sk in ipairs(s.sky) do pcall(function() sk[1].Parent = sk[2] end) end
+        -- so devolve o ceu antigo se o jogo nao colocou um ceu novo nesse meio tempo
+        local newSky = game:GetService("Lighting"):FindFirstChildOfClass("Sky")
+        if not newSky then
+            for _, sk in ipairs(s.sky) do pcall(function() sk[1].Parent = sk[2] end) end
+        end
         if s.quality then pcall(function() settings().Rendering.QualityLevel = s.quality end) end
         if s.meshDetail then pcall(function() settings().Rendering.MeshPartDetailLevel = s.meshDetail end) end
         if s.tech and type(sethiddenproperty) == "function" then
@@ -1685,19 +1717,8 @@ do
             local n = 0
             local t0 = os.clock()
             for d, o in pairs(s.orig) do
-                if d.Parent then
-                    pcall(function()
-                        if o.M then d.Material = o.M end
-                        if o.R then d.Reflectance = o.R end
-                        if o.S then d.CastShadow = true end
-                        if o.T then d.TextureID = o.T end
-                        if o.Tr then d.Transparency = o.Tr end
-                        if o.E then d.Enabled = true end
-                        if o.L then d.Enabled = true end
-                        if o.Sh then d.Shadows = true end
-                        if o.SA then for p, v in pairs(o.SA) do d[p] = v end end
-                    end)
-                end
+                -- tambem devolve pecas guardadas fora do mapa (o jogo pode reutilizar)
+                undo(d, o)
                 n = n + 1
                 if n % 40 == 0 and os.clock() - t0 > 0.003 then
                     task.wait()
@@ -1733,8 +1754,8 @@ do
         if not st then return false end
         local s = st
         st = nil
+        wantOn = true -- antes do restore: se ele terminar na hora, ja religa
         restore(s)
-        wantOn = true
         return true
     end
 
