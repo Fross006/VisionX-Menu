@@ -1,3 +1,37 @@
+-- ===== Sessao: tudo que o script cria fica anotado para o botao Fechar apagar =====
+VXSession = { conns = {}, objs = {}, drawings = {}, binds = {}, cleaners = {}, dead = false }
+
+function VXC(signal, fn)
+    local conn = signal:Connect(fn)
+    local list = VXSession.conns
+    list[#list + 1] = conn
+    if #list > 3000 then
+        local alive = {}
+        for _, c in ipairs(list) do
+            if c.Connected then alive[#alive + 1] = c end
+        end
+        VXSession.conns = alive
+    end
+    return conn
+end
+
+function VXI(class, parent)
+    local o = Instance.new(class, parent)
+    VXSession.objs[#VXSession.objs + 1] = o
+    return o
+end
+
+function VXDraw(class)
+    local o = Drawing.new(class)
+    VXSession.drawings[#VXSession.drawings + 1] = o
+    return o
+end
+
+function VXBind(service, name, priority, fn)
+    VXSession.binds[name] = service
+    service:BindToRenderStep(name, priority, fn)
+end
+
 -- Fonte do script (Gotham)
 VXFont = {}
 for _, w in ipairs({ "Regular", "Medium", "SemiBold", "Bold", "ExtraBold" }) do
@@ -207,7 +241,7 @@ do
         else
             if not saved[obj] then
                 saved[obj] = {}
-                obj.Destroying:Connect(function() saved[obj] = nil end)
+                VXC(obj.Destroying, function() saved[obj] = nil end)
             end
             saved[obj][prop] = { original, new }
         end
@@ -236,13 +270,13 @@ do
         for class, props in pairs(PROPS) do
             if obj:IsA(class) then
                 for _, prop in ipairs(props) do
-                    obj:GetPropertyChangedSignal(prop):Connect(function() paintProp(obj, prop) end)
+                    VXC(obj:GetPropertyChangedSignal(prop), function() paintProp(obj, prop) end)
                 end
             end
         end
         if obj:IsA("GuiObject") then
-            obj:GetPropertyChangedSignal("BackgroundColor3"):Connect(function() refresh(obj) end)
-            obj:GetPropertyChangedSignal("BackgroundTransparency"):Connect(function() refresh(obj) end)
+            VXC(obj:GetPropertyChangedSignal("BackgroundColor3"), function() refresh(obj) end)
+            VXC(obj:GetPropertyChangedSignal("BackgroundTransparency"), function() refresh(obj) end)
         end
         paint(obj)
     end
@@ -280,7 +314,7 @@ do
 
     function Theme.start(gui)
         Theme.gui = gui
-        gui.DescendantAdded:Connect(watch)
+        VXC(gui.DescendantAdded, watch)
         for _, obj in ipairs(gui:GetDescendants()) do watch(obj) end
         paintAll() -- segunda passada: agora todos os fundos ja estao pintados
     end
@@ -290,7 +324,7 @@ end
 -- SCREEN GUI
 --========================================================
 
-local screenGui = Instance.new("ScreenGui")
+local screenGui = VXI("ScreenGui")
 screenGui.Name = "NeonStatsUI"
 screenGui.ResetOnSpawn = false
 screenGui.IgnoreGuiInset = true
@@ -550,14 +584,14 @@ function BarUI.setExpanded(open)
     local tween = TweenService:Create(BarUI.holder, TweenInfo.new(0.25, Enum.EasingStyle.Quad), {
         Size = UDim2.fromOffset(open and BarUI.width or 0, BAR_H)
     })
-    tween.Completed:Connect(function()
+    VXC(tween.Completed, function()
         if not BarUI.expanded then BarUI.holder.Visible = false end
     end)
     tween:Play()
 end
 
 -- O arraste começa especificamente ao pressionar/segurar o botão da coroa.
-crownButton.InputBegan:Connect(function(input)
+VXC(crownButton.InputBegan, function(input)
     if input.UserInputType ~= Enum.UserInputType.MouseButton1
     and input.UserInputType ~= Enum.UserInputType.Touch then
         return
@@ -570,7 +604,7 @@ crownButton.InputBegan:Connect(function(input)
     BarUI.lastUse = os.clock()
 end)
 
-UserInputService.InputChanged:Connect(function(input)
+VXC(UserInputService.InputChanged, function(input)
     if not crownDragInput then return end
 
     local isMouseMove = crownDragInput.UserInputType == Enum.UserInputType.MouseButton1
@@ -612,11 +646,11 @@ local function finishCrownDrag(input)
     end
 end
 
-UserInputService.InputEnded:Connect(finishCrownDrag)
+VXC(UserInputService.InputEnded, finishCrownDrag)
 
 local toggleVisionXHome -- definido no bloco integrado da Home, no final do arquivo
 
-crownButton.MouseButton1Click:Connect(function()
+VXC(crownButton.MouseButton1Click, function()
     if os.clock() < suppressCrownClickUntil then
         return
     end
@@ -725,13 +759,13 @@ local function hideAll() end -- os modulos ainda recebem esta funcao
 local function refreshPlayers()
     topPlayersVal.Text = #Players:GetPlayers() .. " players"
 end
-Players.PlayerAdded:Connect(refreshPlayers)
-Players.PlayerRemoving:Connect(function() task.defer(refreshPlayers) end)
+VXC(Players.PlayerAdded, refreshPlayers)
+VXC(Players.PlayerRemoving, function() task.defer(refreshPlayers) end)
 refreshPlayers()
 
 do
     local frameCount, lastTime = 0, os.clock()
-    RunService.RenderStepped:Connect(function()
+    VXC(RunService.RenderStepped, function()
         frameCount += 1
         local now = os.clock()
         if now - lastTime < 0.5 then return end
@@ -748,7 +782,7 @@ end
 
 -- Tocar nos numeros mantem a barra aberta.
 for _, btn in ipairs({ pingBtn, fpsBtn, playersBtn }) do
-    btn.MouseButton1Click:Connect(function() BarUI.lastUse = os.clock() end)
+    VXC(btn.MouseButton1Click, function() BarUI.lastUse = os.clock() end)
 end
 
 -- Depois de 5 segundos sem mexer, fica so a coroa.
@@ -1232,7 +1266,7 @@ topLayout.Parent = topBar
 
 local searchBox = Instance.new("Frame")
 searchBox.LayoutOrder = 1
-searchBox.Size = UDim2.new(1, -(112 + 40 + 16), 1, 0)
+searchBox.Size = UDim2.new(1, -(112 + 34 * 3 + 32), 1, 0)
 searchBox.BackgroundColor3 = CARD_BG
 searchBox.ZIndex = 43
 searchBox.Parent = topBar
@@ -1282,18 +1316,14 @@ end)
 
 homeClose = Instance.new("TextButton")
 homeClose.Name = "CloseButton"
-homeClose.LayoutOrder = 3
-homeClose.Size = UDim2.fromOffset(40, 40)
-homeClose.BackgroundColor3 = Color3.fromRGB(60, 24, 104)
+homeClose.LayoutOrder = 5
+homeClose.Size = UDim2.fromOffset(34, 40)
+homeClose.BackgroundTransparency = 1
+homeClose.BorderSizePixel = 0
 homeClose.AutoButtonColor = false
-homeClose.Text = "×"
-homeClose.FontFace = VXFont.Medium
-homeClose.TextSize = 26
-homeClose.TextColor3 = HOME_COLORS.White
+homeClose.Text = ""
 homeClose.ZIndex = 44
 homeClose.Parent = topBar
-homeCorner(homeClose, 13)
-homeStroke(homeClose, HOME_COLORS.Purple, 1.2, 0.1)
 
 -- Paginas (abaixo da barra superior)
 local pageFrames = {}
@@ -1481,7 +1511,7 @@ local function setAntiAfk(on)
     if on then
         if afkConnection then return end
         local vu = game:GetService("VirtualUser")
-        afkConnection = player.Idled:Connect(function()
+        afkConnection = VXC(player.Idled, function()
             pcall(function()
                 vu:CaptureController()
                 vu:ClickButton2(Vector2.new())
@@ -1712,7 +1742,7 @@ do
                 end
             end
         end
-        s.lightConn = Lighting.ChildAdded:Connect(function(ch)
+        s.lightConn = VXC(Lighting.ChildAdded, function(ch)
             pcall(function()
                 if eff("post") then disablePost(s, ch) end
                 if eff("sky") and ch:IsA("Atmosphere") then flattenAtmosphere(s, ch) end
@@ -1785,7 +1815,7 @@ do
         }
         st = s
         setEnv(s)
-        s.add = workspace.DescendantAdded:Connect(function(d)
+        s.add = VXC(workspace.DescendantAdded, function(d)
             -- aplica NA HORA em tudo que nasce (troca de mapa, novo round)
             if st ~= s then return end
             pcall(apply, d)
@@ -1794,7 +1824,7 @@ do
         -- varredura completa e instantanea (pode travar a tela por um instante)
         pcall(function() while #s.q > 0 do step(true) end end)
         local acc = 0
-        s.hb = game:GetService("RunService").Heartbeat:Connect(function(dt)
+        s.hb = VXC(game:GetService("RunService").Heartbeat, function(dt)
             local ok, e = pcall(step)
             if not ok then warn("[VisionX FPS] " .. tostring(e)) end
             acc = acc + dt
@@ -2041,13 +2071,13 @@ for order, def in ipairs(TOGGLE_DEFS) do
 
     toggleApi[def.label] = { set = setState, get = function() return on end }
     tileByLabel[def.label] = tile
-    tile.MouseButton1Click:Connect(function()
+    VXC(tile.MouseButton1Click, function()
         setState(not on)
     end)
 end
 
 -- Busca: filtra os Quick Toggles pelo nome
-searchInput:GetPropertyChangedSignal("Text"):Connect(function()
+VXC(searchInput:GetPropertyChangedSignal("Text"), function()
     local query = string.lower(searchInput.Text)
     for label, tile in pairs(tileByLabel) do
         tile.Visible = query == "" or string.find(string.lower(label), query, 1, true) ~= nil
@@ -2197,10 +2227,10 @@ renderPresets = function()
         deleteButton.ZIndex = 46
         deleteButton.Parent = card
 
-        card.MouseButton1Click:Connect(function()
+        VXC(card.MouseButton1Click, function()
             applyPreset(preset)
         end)
-        deleteButton.MouseButton1Click:Connect(function()
+        VXC(deleteButton.MouseButton1Click, function()
             table.remove(presets, index)
             savePresets()
             refreshWelcomeSub()
@@ -2222,7 +2252,7 @@ renderPresets = function()
     homeCorner(addButton, 14)
     homeStroke(addButton, HOME_COLORS.Purple, 1.4, 1)
 
-    addButton.MouseButton1Click:Connect(function()
+    VXC(addButton.MouseButton1Click, function()
         local states = {}
         for label, api in pairs(toggleApi) do
             states[label] = api.get()
@@ -2238,7 +2268,7 @@ loadPresets()
 refreshWelcomeSub()
 renderPresets()
 
-loadLastButton.MouseButton1Click:Connect(function()
+VXC(loadLastButton.MouseButton1Click, function()
     local last = presets[#presets]
     if last then applyPreset(last) end
 end)
@@ -2369,7 +2399,7 @@ for order, def in ipairs(TAB_DEFS) do
     label.Parent = button
 
     tabButtons[def.name] = { button = button, indicator = indicator, selected = selected, icon = icon, label = label }
-    button.MouseButton1Click:Connect(function()
+    VXC(button.MouseButton1Click, function()
         setActiveTab(def.name)
     end)
 end
@@ -2517,7 +2547,7 @@ local function beginHandleDrag(input, mode)
     handleDragging = false
 end
 
-moveHandle.InputBegan:Connect(function(input)
+VXC(moveHandle.InputBegan, function(input)
     beginHandleDrag(input, "move")
 end)
 
@@ -2534,7 +2564,7 @@ for _, c in ipairs({ { 0, 0 }, { 1, 0 }, { 0, 1 } }) do
     h.Active = true
     h.ZIndex = 60
     h.Parent = homeWindow
-    h.InputBegan:Connect(function(input)
+    VXC(h.InputBegan, function(input)
         beginHandleDrag(input, "move")
     end)
 end
@@ -2557,16 +2587,16 @@ for _, e in ipairs({
     h.Active = true
     h.ZIndex = 59
     h.Parent = homeWindow
-    h.InputBegan:Connect(function(input)
+    VXC(h.InputBegan, function(input)
         beginHandleDrag(input, "move")
     end)
 end
 
-resizeHandle.InputBegan:Connect(function(input)
+VXC(resizeHandle.InputBegan, function(input)
     beginHandleDrag(input, "resize")
 end)
 
-UserInputService.InputChanged:Connect(function(input)
+VXC(UserInputService.InputChanged, function(input)
     if not activeHandleInput or not activeHandleMode then return end
 
     local isMouseMove = activeHandleInput.UserInputType == Enum.UserInputType.MouseButton1
@@ -2614,7 +2644,7 @@ UserInputService.InputChanged:Connect(function(input)
     end
 end)
 
-UserInputService.InputEnded:Connect(function(input)
+VXC(UserInputService.InputEnded, function(input)
     if not activeHandleInput then return end
     local endedMouse = activeHandleInput.UserInputType == Enum.UserInputType.MouseButton1
         and input.UserInputType == Enum.UserInputType.MouseButton1
@@ -2682,7 +2712,7 @@ local function openVisionXHome()
         Position = finalPosition,
         BackgroundTransparency = 0,
     })
-    opening.Completed:Connect(function()
+    VXC(opening.Completed, function()
         homeAnimating = false
     end)
     homeTween(crownStroke, 0.18, {Thickness = 2.8})
@@ -2698,7 +2728,7 @@ local function closeVisionXHome()
         Position = closePosition,
         BackgroundTransparency = 0.08,
     }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-    closing.Completed:Connect(function()
+    VXC(closing.Completed, function()
         if not homeMenuOpen then
             homeWindow.Visible = false
             homeWindow.Position = basePosition
@@ -2728,7 +2758,7 @@ local function bindViewportResize()
 
     local camera = workspace.CurrentCamera
     if camera then
-        viewportConnection = camera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+        viewportConnection = VXC(camera:GetPropertyChangedSignal("ViewportSize"), function()
             if homeWindow.Visible then
                 updateHomeLayout()
             end
@@ -2738,8 +2768,105 @@ end
 
 bindViewportResize()
 Theme.start(screenGui)
-workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(bindViewportResize)
+VXC(workspace:GetPropertyChangedSignal("CurrentCamera"), bindViewportResize)
 
-homeClose.MouseButton1Click:Connect(closeVisionXHome)
+-- Botoes da barra: minimizar, expandir/restaurar e fechar tudo
+do
+    local ICON = {
+        min = "107436786051759", max = "125656917782892",
+        restore = "92686196511560", close = "77554038602734",
+    }
+    local function thumb(id) return "rbxthumb://type=Asset&id=" .. id .. "&w=150&h=150" end
+    local function addIcon(button, id)
+        local image = Instance.new("ImageLabel")
+        image.Name = "Icon"
+        image.AnchorPoint = Vector2.new(0.5, 0.5)
+        image.Position = UDim2.fromScale(0.5, 0.5)
+        image.Size = UDim2.fromOffset(22, 22)
+        image.BackgroundTransparency = 1
+        image.Image = thumb(id)
+        image.ZIndex = 45
+        image.Parent = button
+        return image
+    end
+    local function addButton(name, order, id)
+        local b = Instance.new("TextButton")
+        b.Name = name
+        b.LayoutOrder = order
+        b.Size = UDim2.fromOffset(34, 40)
+        b.BackgroundTransparency = 1
+        b.BorderSizePixel = 0
+        b.AutoButtonColor = false
+        b.Text = ""
+        b.ZIndex = 44
+        b.Parent = homeClose.Parent
+        return b, addIcon(b, id)
+    end
+
+    local minimize = addButton("MinimizeButton", 3, ICON.min)
+    local expand, expandIcon = addButton("ExpandButton", 4, ICON.max)
+    addIcon(homeClose, ICON.close)
+
+    VXC(minimize.MouseButton1Click, closeVisionXHome)
+
+    local saved
+    VXC(expand.MouseButton1Click, function()
+        if saved then
+            homeWindow.Size = saved.size
+            homeWindow.Position = saved.position
+            homeWasMoved = saved.moved
+            saved = nil
+            expandIcon.Image = thumb(ICON.max)
+            updateHomeLayout()
+        else
+            saved = { size = homeWindow.Size, position = homeWindow.Position, moved = homeWasMoved }
+            local viewport = getViewportSize()
+            local scale = math.max(homeScale.Scale, 0.01)
+            local w, h = saved.size.X.Offset, saved.size.Y.Offset
+            homeWindow.Size = UDim2.fromOffset(
+                math.max(w, math.min(w * 1.3, (viewport.X - 32) / scale)),
+                math.max(h, math.min(h * 1.3, (viewport.Y - 32) / scale))
+            )
+            expandIcon.Image = thumb(ICON.restore)
+            clampHomePosition()
+        end
+    end)
+
+    local session = VXSession
+    local function sweep()
+        for _, c in ipairs(session.conns) do pcall(function() c:Disconnect() end) end
+        for name, service in pairs(session.binds) do
+            pcall(function() service:UnbindFromRenderStep(name) end)
+        end
+        for _, d in ipairs(session.drawings) do pcall(function() d:Remove() end) end
+        for _, o in ipairs(session.objs) do pcall(function() o:Destroy() end) end
+        session.conns, session.drawings, session.objs, session.binds = {}, {}, {}, {}
+        pcall(function() screenGui:Destroy() end)
+    end
+
+    VXC(homeClose.MouseButton1Click, function()
+        if session.dead then return end
+        session.dead = true
+        -- primeiro desliga as funcoes, para o jogo voltar ao original
+        for _, clean in ipairs(session.cleaners) do pcall(clean) end
+        for _, api in pairs(toggleApi) do
+            if api.get() then pcall(api.set, false) end
+        end
+        sweep()
+        task.delay(1, sweep)
+        -- varredura final: espera as tarefas atrasadas e apaga as globais
+        task.delay(5, function()
+            sweep()
+            if VXSession ~= session then return end -- o script foi carregado de novo
+            local G = (getgenv and getgenv()) or _G
+            G.VisionXMenu, G.__vxOrganize = nil, nil
+            VXFont, VXRefresh, VXCardSub, VXNewCard, VXRefreshCards = nil, nil, nil, nil, nil
+            VXStripCount, VXStrip, VXTabSelect, VXMk, VXKit, VXTabBar = nil, nil, nil, nil, nil, nil
+            Combat, Visuals, Survivor, Killer, Misc = nil, nil, nil, nil, nil
+            toggleVisionXHome, renderPresets = nil, nil
+            VXC, VXI, VXDraw, VXBind, VXSession = nil, nil, nil, nil, nil
+        end)
+    end)
+end
 
 print("[VisionX] Barra Neon Stats integrada com a janela Home. Use a coroa da barra superior para abrir/fechar.")
