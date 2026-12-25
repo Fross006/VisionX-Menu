@@ -1969,6 +1969,7 @@ local TOGGLE_DEFS = {
 }
 
 local toggleApi = {} -- label -> { set = function(bool), get = function() }
+VXSession.toggleApi = toggleApi -- o botao Fechar usa esta lista
 local tileByLabel = {}
 
 for order, def in ipairs(TOGGLE_DEFS) do
@@ -2559,6 +2560,7 @@ for _, c in ipairs({ { 0, 0 }, { 1, 0 }, { 0, 1 } }) do
     h.Size = UDim2.fromOffset(30, 30)
     h.AnchorPoint = Vector2.new(0.5, 0.5)
     h.Position = UDim2.new(c[1], c[1] == 0 and 4 or -4, c[2], c[2] == 0 and 4 or -4)
+    if c[1] == 1 and c[2] == 0 then h.Position = UDim2.new(1, 8, 0, -8) end -- nao cobrir o X
     h.BackgroundTransparency = 1
     h.Text = ""
     h.AutoButtonColor = false
@@ -2845,13 +2847,18 @@ do
         pcall(function() screenGui:Destroy() end)
     end
 
-    homeClose.MouseButton1Click:Connect(function()
+    local function closeAll()
         if session.dead then return end
         session.dead = true
-        -- primeiro desliga as funcoes, para o jogo voltar ao original
-        for _, clean in ipairs(session.cleaners) do pcall(clean) end
-        for _, api in pairs(toggleApi) do
-            if api.get() then pcall(api.set, false) end
+        pcall(function() screenGui.Enabled = false end) -- some da tela na hora
+        -- desliga as funcoes, para o jogo voltar ao original (cada uma separada: uma nao trava a outra)
+        for _, clean in ipairs(session.cleaners) do
+            task.spawn(function() pcall(clean) end)
+        end
+        for _, api in pairs(session.toggleApi or {}) do
+            task.spawn(function()
+                if api.get() then pcall(api.set, false) end
+            end)
         end
         sweep()
         task.delay(1, sweep)
@@ -2867,7 +2874,67 @@ do
             toggleVisionXHome, renderPresets = nil, nil
             VXC, VXI, VXDraw, VXBind, VXSession = nil, nil, nil, nil, nil
         end)
-    end)
+    end
+
+    -- aviso de confirmacao no meio do menu
+    local prompt
+    local function closePrompt()
+        if prompt then prompt:Destroy() prompt = nil end
+    end
+
+    local function make(class, props, parent)
+        local o = Instance.new(class)
+        for k, v in pairs(props) do o[k] = v end
+        o.Parent = parent
+        return o
+    end
+
+    local function round(o, r) make("UICorner", { CornerRadius = UDim.new(0, r) }, o) end
+
+    local function askClose()
+        if prompt or session.dead then return end
+        -- fundo escurecido que bloqueia os toques no menu enquanto o aviso esta aberto
+        prompt = make("TextButton", {
+            Name = "ConfirmClose", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+            BackgroundTransparency = 0.45, BorderSizePixel = 0, AutoButtonColor = false, Text = "",
+            Active = true, ZIndex = 80,
+        }, homeWindow)
+        round(prompt, 18)
+        local box = make("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(260, 118), BackgroundColor3 = Color3.fromRGB(24, 12, 44),
+            BorderSizePixel = 0, Active = true, ZIndex = 81,
+        }, prompt)
+        round(box, 14)
+        make("UIStroke", { Color = HOME_COLORS.Purple, Thickness = 1.2, Transparency = 0.3 }, box)
+        make("TextLabel", {
+            Position = UDim2.fromOffset(12, 14), Size = UDim2.new(1, -24, 0, 20), BackgroundTransparency = 1,
+            FontFace = VXFont.Bold, Text = "Fechar o VisionX?", TextSize = 15,
+            TextColor3 = HOME_COLORS.White, ZIndex = 82,
+        }, box)
+        make("TextLabel", {
+            Position = UDim2.fromOffset(12, 36), Size = UDim2.new(1, -24, 0, 16), BackgroundTransparency = 1,
+            FontFace = VXFont.Regular, Text = "Todas as funções serão desligadas.", TextSize = 11,
+            TextColor3 = Color3.fromRGB(190, 170, 225), ZIndex = 82,
+        }, box)
+        local function option(text, x, color)
+            local b = make("TextButton", {
+                Position = UDim2.new(x, x == 0 and 12 or 4, 1, -46), Size = UDim2.new(0.5, -16, 0, 34),
+                BackgroundColor3 = color, BorderSizePixel = 0, FontFace = VXFont.Bold, Text = text,
+                TextSize = 13, TextColor3 = HOME_COLORS.White, ZIndex = 82,
+            }, box)
+            round(b, 9)
+            return b
+        end
+        option("Cancelar", 0, Color3.fromRGB(60, 45, 90)).MouseButton1Click:Connect(closePrompt)
+        option("Confirmar", 0.5, Color3.fromRGB(200, 45, 80)).MouseButton1Click:Connect(function()
+            closePrompt()
+            closeAll()
+        end)
+    end
+
+    homeClose.MouseButton1Click:Connect(askClose)
+    minimize.MouseButton1Click:Connect(closePrompt)
 end
 
 print("[VisionX] Barra Neon Stats integrada com a janela Home. Use a coroa da barra superior para abrir/fechar.")
