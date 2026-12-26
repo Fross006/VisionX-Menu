@@ -859,13 +859,13 @@ end
 local HOME_BASE_W = 650
 local HOME_BASE_H = 400
 
-local homeWindow = Instance.new("Frame")
+local homeWindow = Instance.new("CanvasGroup") -- permite esmaecer o menu inteiro de uma vez
 homeWindow.Name = "VisionXHomeWindow"
 homeWindow.AnchorPoint = Vector2.new(0.5, 0)
 homeWindow.Position = UDim2.fromOffset(0, 0)
 homeWindow.Size = UDim2.fromOffset(HOME_BASE_W, HOME_BASE_H)
 homeWindow.BackgroundColor3 = Color3.new(1, 1, 1)
-homeWindow.BackgroundTransparency = 0
+homeWindow.BackgroundTransparency = 1
 homeWindow.Visible = false
 homeWindow.ClipsDescendants = true
 homeWindow.ZIndex = 41
@@ -880,7 +880,18 @@ homeGradient.Color = ColorSequence.new({
     ColorSequenceKeypoint.new(1, Color3.fromRGB(11, 5, 19)),
 })
 homeGradient.Rotation = 65
-homeGradient.Parent = homeWindow
+-- o fundo fica num quadro proprio (no CanvasGroup o degrade pintaria o menu todo)
+do
+    local background = Instance.new("Frame")
+    background.Name = "Background"
+    background.Size = UDim2.fromScale(1, 1)
+    background.BackgroundColor3 = Color3.new(1, 1, 1)
+    background.BorderSizePixel = 0
+    background.ZIndex = 40
+    background.Parent = homeWindow
+    homeCorner(background, 22)
+    homeGradient.Parent = background
+end
 
 local homeScale = Instance.new("UIScale")
 homeScale.Scale = 1
@@ -2715,10 +2726,11 @@ local function openVisionXHome()
     homeAnimating = true
     updateHomeLayout()
     local finalPosition = homeWindow.Position
-    homeWindow.Position = finalPosition + UDim2.fromOffset(0, 36)
-    homeWindow.BackgroundTransparency = 0
+    homeWindow.Position = finalPosition + UDim2.fromOffset(0, 8)
+    homeWindow.GroupTransparency = 1
     homeWindow.Visible = true
-    local opening = homeTween(homeWindow, 0.28, { Position = finalPosition }, Enum.EasingStyle.Quart)
+    local opening = homeTween(homeWindow, 0.18, { Position = finalPosition, GroupTransparency = 0 },
+        Enum.EasingStyle.Sine)
     opening.Completed:Connect(function()
         homeAnimating = false
     end)
@@ -2731,12 +2743,14 @@ local function closeVisionXHome()
     homeAnimating = true
     local basePosition = homeWindow.Position
     local closing = homeTween(homeWindow, 0.14, {
-        Position = basePosition + UDim2.fromOffset(0, 36),
-    }, Enum.EasingStyle.Sine, Enum.EasingDirection.In)
+        Position = basePosition + UDim2.fromOffset(0, 8),
+        GroupTransparency = 1,
+    }, Enum.EasingStyle.Sine)
     closing.Completed:Connect(function()
         if not homeMenuOpen then
             homeWindow.Visible = false
             homeWindow.Position = basePosition
+            homeWindow.GroupTransparency = 0
         end
         homeAnimating = false
     end)
@@ -2971,8 +2985,7 @@ do
         option("Cancelar", 0, Color3.fromRGB(60, 45, 90)).MouseButton1Click:Connect(closePrompt)
         option("Confirmar", 0.5, Color3.fromRGB(200, 45, 80)).MouseButton1Click:Connect(function()
             closePrompt()
-            homeTween(homeWindow, 0.18, { Position = homeWindow.Position + UDim2.fromOffset(0, 36) },
-                Enum.EasingStyle.Sine, Enum.EasingDirection.In)
+            homeTween(homeWindow, 0.16, { GroupTransparency = 1 }, Enum.EasingStyle.Sine)
             task.delay(0.18, closeAll)
         end)
     end
