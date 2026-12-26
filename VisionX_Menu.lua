@@ -2321,6 +2321,7 @@ end
 ----------------------------------------------------------------
 local tabButtons = {}
 
+local pageBase = {} -- posicao original de cada pagina (para a animacao)
 local function setActiveTab(name)
     for tabName, refs in pairs(tabButtons) do
         local active = tabName == name
@@ -2332,7 +2333,13 @@ local function setActiveTab(name)
         if active then Theme.tab = name end
         refs.icon.ImageColor3 = active and HOME_COLORS.White or HOME_MUTED
         refs.label.TextColor3 = active and HOME_COLORS.White or HOME_MUTED
-        pageFrames[tabName].Visible = active
+        local page = pageFrames[tabName]
+        pageBase[page] = pageBase[page] or page.Position
+        if active and not page.Visible then
+            page.Position = pageBase[page] + UDim2.fromOffset(0, 14)
+            homeTween(page, 0.26, { Position = pageBase[page] })
+        end
+        page.Visible = active
     end
 end
 
@@ -2708,10 +2715,13 @@ local function openVisionXHome()
     homeAnimating = true
     updateHomeLayout()
     local finalPosition = homeWindow.Position
+    local finalScale = homeScale.Scale
+    homeScale.Scale = finalScale * 0.88
+    homeWindow.Position = finalPosition + UDim2.fromOffset(0, 22)
+    homeWindow.BackgroundTransparency = 0.15
     homeWindow.Visible = true
-    homeWindow.Position = UDim2.new(finalPosition.X.Scale, finalPosition.X.Offset, finalPosition.Y.Scale, finalPosition.Y.Offset + 12)
-    homeWindow.BackgroundTransparency = 0.08
-    local opening = homeTween(homeWindow, 0.24, {
+    homeTween(homeScale, 0.34, { Scale = finalScale }, Enum.EasingStyle.Back)
+    local opening = homeTween(homeWindow, 0.34, {
         Position = finalPosition,
         BackgroundTransparency = 0,
     })
@@ -2726,15 +2736,18 @@ local function closeVisionXHome()
     homeMenuOpen = false
     homeAnimating = true
     local basePosition = homeWindow.Position
-    local closePosition = basePosition + UDim2.fromOffset(0, 10)
-    local closing = homeTween(homeWindow, 0.17, {
-        Position = closePosition,
-        BackgroundTransparency = 0.08,
+    local baseScale = homeScale.Scale
+    homeTween(homeScale, 0.2, { Scale = baseScale * 0.86 }, Enum.EasingStyle.Back, Enum.EasingDirection.In)
+    local closing = homeTween(homeWindow, 0.2, {
+        Position = basePosition + UDim2.fromOffset(0, 24),
+        BackgroundTransparency = 0.15,
     }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
     closing.Completed:Connect(function()
         if not homeMenuOpen then
             homeWindow.Visible = false
             homeWindow.Position = basePosition
+            homeWindow.BackgroundTransparency = 0
+            homeScale.Scale = baseScale
         end
         homeAnimating = false
     end)
@@ -2813,7 +2826,13 @@ do
     minimize.MouseButton1Click:Connect(closeVisionXHome)
 
     local saved
+    local resizing = false
     expand.MouseButton1Click:Connect(function()
+        if resizing or homeAnimating then return end
+        resizing = true
+        homeAnimating = true -- impede minimizar no meio da animacao
+        local fromSize, fromPosition, fromScale = homeWindow.Size, homeWindow.Position, homeScale.Scale
+        -- calcula o destino e volta ao ponto atual antes de animar
         if saved then
             homeWindow.Size = saved.size
             homeWindow.Position = saved.position
@@ -2822,10 +2841,10 @@ do
             expandIcon.Image = thumb(ICON.max)
             updateHomeLayout()
         else
-            saved = { size = homeWindow.Size, position = homeWindow.Position, moved = homeWasMoved }
+            saved = { size = fromSize, position = fromPosition, moved = homeWasMoved }
             local viewport = getViewportSize()
-            local scale = math.max(homeScale.Scale, 0.01)
-            local w, h = saved.size.X.Offset, saved.size.Y.Offset
+            local scale = math.max(fromScale, 0.01)
+            local w, h = fromSize.X.Offset, fromSize.Y.Offset
             homeWindow.Size = UDim2.fromOffset(
                 math.max(w, math.min(w * 1.3, (viewport.X - 32) / scale)),
                 math.max(h, math.min(h * 1.3, (viewport.Y - 32) / scale))
@@ -2833,7 +2852,28 @@ do
             expandIcon.Image = thumb(ICON.restore)
             clampHomePosition()
         end
+        local toSize, toPosition, toScale = homeWindow.Size, homeWindow.Position, homeScale.Scale
+        homeWindow.Size, homeWindow.Position, homeScale.Scale = fromSize, fromPosition, fromScale
+        homeTween(homeScale, 0.32, { Scale = toScale })
+        local tween = homeTween(homeWindow, 0.32, { Size = toSize, Position = toPosition })
+        tween.Completed:Connect(function()
+            resizing = false
+            homeAnimating = false
+        end)
     end)
+
+    -- os icones encolhem um pouco ao tocar
+    for _, button in ipairs({ minimize, expand, homeClose }) do
+        local icon = button:FindFirstChild("Icon")
+        button.MouseButton1Down:Connect(function()
+            homeTween(icon, 0.08, { Size = UDim2.fromOffset(17, 17) })
+        end)
+        local function release()
+            homeTween(icon, 0.22, { Size = UDim2.fromOffset(22, 22) }, Enum.EasingStyle.Back)
+        end
+        button.MouseButton1Up:Connect(release)
+        button.MouseLeave:Connect(release)
+    end
 
     local session = VXSession
     local function sweep()
@@ -2879,7 +2919,16 @@ do
     -- aviso de confirmacao no meio do menu
     local prompt
     local function closePrompt()
-        if prompt then prompt:Destroy() prompt = nil end
+        local old = prompt
+        if not old then return end
+        prompt = nil
+        local box = old:FindFirstChild("Box")
+        if box then
+            homeTween(box:FindFirstChildOfClass("UIScale"), 0.16, { Scale = 0 },
+                Enum.EasingStyle.Back, Enum.EasingDirection.In)
+        end
+        homeTween(old, 0.16, { BackgroundTransparency = 1 })
+        task.delay(0.17, function() old:Destroy() end)
     end
 
     local function make(class, props, parent)
@@ -2901,11 +2950,15 @@ do
         }, homeWindow)
         round(prompt, 18)
         local box = make("Frame", {
-            AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+            Name = "Box", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
             Size = UDim2.fromOffset(260, 118), BackgroundColor3 = Color3.fromRGB(24, 12, 44),
             BorderSizePixel = 0, Active = true, ZIndex = 81,
         }, prompt)
         round(box, 14)
+        local boxScale = make("UIScale", { Scale = 0.7 }, box)
+        prompt.BackgroundTransparency = 1
+        homeTween(prompt, 0.2, { BackgroundTransparency = 0.45 })
+        homeTween(boxScale, 0.28, { Scale = 1 }, Enum.EasingStyle.Back)
         make("UIStroke", { Color = HOME_COLORS.Purple, Thickness = 1.2, Transparency = 0.3 }, box)
         make("TextLabel", {
             Position = UDim2.fromOffset(12, 14), Size = UDim2.new(1, -24, 0, 20), BackgroundTransparency = 1,
@@ -2929,7 +2982,9 @@ do
         option("Cancelar", 0, Color3.fromRGB(60, 45, 90)).MouseButton1Click:Connect(closePrompt)
         option("Confirmar", 0.5, Color3.fromRGB(200, 45, 80)).MouseButton1Click:Connect(function()
             closePrompt()
-            closeAll()
+            homeTween(homeScale, 0.2, { Scale = homeScale.Scale * 0.8 },
+                Enum.EasingStyle.Back, Enum.EasingDirection.In)
+            task.delay(0.2, closeAll)
         end)
     end
 
