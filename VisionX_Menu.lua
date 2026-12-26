@@ -2336,8 +2336,8 @@ local function setActiveTab(name)
         local page = pageFrames[tabName]
         pageBase[page] = pageBase[page] or page.Position
         if active and not page.Visible then
-            page.Position = pageBase[page] + UDim2.fromOffset(0, 14)
-            homeTween(page, 0.26, { Position = pageBase[page] })
+            page.Position = pageBase[page] + UDim2.fromOffset(0, 10)
+            homeTween(page, 0.18, { Position = pageBase[page] }, Enum.EasingStyle.Quart)
         end
         page.Visible = active
     end
@@ -2715,16 +2715,10 @@ local function openVisionXHome()
     homeAnimating = true
     updateHomeLayout()
     local finalPosition = homeWindow.Position
-    local finalScale = homeScale.Scale
-    homeScale.Scale = finalScale * 0.88
-    homeWindow.Position = finalPosition + UDim2.fromOffset(0, 22)
-    homeWindow.BackgroundTransparency = 0.15
+    homeWindow.Position = finalPosition + UDim2.fromOffset(0, 36)
+    homeWindow.BackgroundTransparency = 0
     homeWindow.Visible = true
-    homeTween(homeScale, 0.34, { Scale = finalScale }, Enum.EasingStyle.Back)
-    local opening = homeTween(homeWindow, 0.34, {
-        Position = finalPosition,
-        BackgroundTransparency = 0,
-    })
+    local opening = homeTween(homeWindow, 0.28, { Position = finalPosition }, Enum.EasingStyle.Quart)
     opening.Completed:Connect(function()
         homeAnimating = false
     end)
@@ -2736,18 +2730,13 @@ local function closeVisionXHome()
     homeMenuOpen = false
     homeAnimating = true
     local basePosition = homeWindow.Position
-    local baseScale = homeScale.Scale
-    homeTween(homeScale, 0.2, { Scale = baseScale * 0.86 }, Enum.EasingStyle.Back, Enum.EasingDirection.In)
-    local closing = homeTween(homeWindow, 0.2, {
-        Position = basePosition + UDim2.fromOffset(0, 24),
-        BackgroundTransparency = 0.15,
-    }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+    local closing = homeTween(homeWindow, 0.14, {
+        Position = basePosition + UDim2.fromOffset(0, 36),
+    }, Enum.EasingStyle.Sine, Enum.EasingDirection.In)
     closing.Completed:Connect(function()
         if not homeMenuOpen then
             homeWindow.Visible = false
             homeWindow.Position = basePosition
-            homeWindow.BackgroundTransparency = 0
-            homeScale.Scale = baseScale
         end
         homeAnimating = false
     end)
@@ -2853,9 +2842,10 @@ do
             clampHomePosition()
         end
         local toSize, toPosition, toScale = homeWindow.Size, homeWindow.Position, homeScale.Scale
-        homeWindow.Size, homeWindow.Position, homeScale.Scale = fromSize, fromPosition, fromScale
-        homeTween(homeScale, 0.32, { Scale = toScale })
-        local tween = homeTween(homeWindow, 0.32, { Size = toSize, Position = toPosition })
+        homeWindow.Position = fromPosition
+        homeScale.Scale = fromScale * fromSize.X.Offset / math.max(toSize.X.Offset, 1)
+        homeTween(homeScale, 0.24, { Scale = toScale }, Enum.EasingStyle.Quart)
+        local tween = homeTween(homeWindow, 0.24, { Position = toPosition }, Enum.EasingStyle.Quart)
         tween.Completed:Connect(function()
             resizing = false
             homeAnimating = false
@@ -2924,11 +2914,10 @@ do
         prompt = nil
         local box = old:FindFirstChild("Box")
         if box then
-            homeTween(box:FindFirstChildOfClass("UIScale"), 0.16, { Scale = 0 },
-                Enum.EasingStyle.Back, Enum.EasingDirection.In)
+            homeTween(box:FindFirstChildOfClass("UIScale"), 0.14, { Scale = 0.9 }, Enum.EasingStyle.Quad)
         end
         homeTween(old, 0.16, { BackgroundTransparency = 1 })
-        task.delay(0.17, function() old:Destroy() end)
+        task.delay(0.15, function() old:Destroy() end)
     end
 
     local function make(class, props, parent)
@@ -2955,10 +2944,10 @@ do
             BorderSizePixel = 0, Active = true, ZIndex = 81,
         }, prompt)
         round(box, 14)
-        local boxScale = make("UIScale", { Scale = 0.7 }, box)
+        local boxScale = make("UIScale", { Scale = 0.9 }, box)
         prompt.BackgroundTransparency = 1
         homeTween(prompt, 0.2, { BackgroundTransparency = 0.45 })
-        homeTween(boxScale, 0.28, { Scale = 1 }, Enum.EasingStyle.Back)
+        homeTween(boxScale, 0.2, { Scale = 1 }, Enum.EasingStyle.Quart)
         make("UIStroke", { Color = HOME_COLORS.Purple, Thickness = 1.2, Transparency = 0.3 }, box)
         make("TextLabel", {
             Position = UDim2.fromOffset(12, 14), Size = UDim2.new(1, -24, 0, 20), BackgroundTransparency = 1,
@@ -2982,9 +2971,9 @@ do
         option("Cancelar", 0, Color3.fromRGB(60, 45, 90)).MouseButton1Click:Connect(closePrompt)
         option("Confirmar", 0.5, Color3.fromRGB(200, 45, 80)).MouseButton1Click:Connect(function()
             closePrompt()
-            homeTween(homeScale, 0.2, { Scale = homeScale.Scale * 0.8 },
-                Enum.EasingStyle.Back, Enum.EasingDirection.In)
-            task.delay(0.2, closeAll)
+            homeTween(homeWindow, 0.18, { Position = homeWindow.Position + UDim2.fromOffset(0, 36) },
+                Enum.EasingStyle.Sine, Enum.EasingDirection.In)
+            task.delay(0.18, closeAll)
         end)
     end
 
